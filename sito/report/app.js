@@ -91,7 +91,7 @@ function trattiFatti(s) {
   const tf = s.tratti_fatti;
   if (!tf) return null;
   if (tf.every((x) => x.ritmo_s_km == null)) {
-    return h("div", { class: "tenue piccolo" }, "Tratti non misurati: servono i giri su Strava, per esempio quelli automatici ogni km");
+    return h("div", { class: "tenue piccolo" }, "Tratti non misurati: servono i giri su Strava, o i suoi parziali al km");
   }
   return h("ul", { class: "tratti" }, tf.map((x) => h("li", {},
     h("span", { class: "tenue" }, `km ${kmTratto(x.da_km)}–${kmTratto(x.a_km)} `),
@@ -214,11 +214,11 @@ function fattoTest(s, t) {
   const cella = fatto(s.attivita, s);
   if (!t) return cella;
   if (!t.tratto) {
-    cella.append(h("div", { class: "tenue piccolo" }, "Tempo del test non ricavabile: servono i giri su Strava, per esempio quelli automatici ogni km"));
+    cella.append(h("div", { class: "tenue piccolo" }, "Tempo del test non ricavabile: servono i giri su Strava, o i suoi parziali al km"));
     return cella;
   }
   cella.append(h("div", { class: "test-tratto" }, h("strong", {}, `Test: ${durata(t.tempo_s)}`), ` · ${ritmo(t.tratto.ritmo_s_km)}/km`,
-    t.tratto.da_giri ? h("span", { class: "tenue" }, ` · ${km(t.tratto.distanza_m, 2)} km dai giri`) : null));
+    t.tratto.da_giri ? h("span", { class: "tenue" }, ` · ${km(t.tratto.distanza_m, 2)} km ${s.attivita.giri_da === "parziali" ? "dai parziali al km" : "dai giri"}`) : null));
   const d = t.differenza_s ?? t.differenza_ritmo_s;
   if (d != null) {
     const unita = t.differenza_s != null ? "s" : "s/km";

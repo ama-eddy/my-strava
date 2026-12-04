@@ -15,7 +15,7 @@ on:
         # script di vN. Vedi "Versioni" in setup.md.
         description: Branch, tag o commit del codice
         type: string
-        default: v2
+        default: v3
       dati:
         description: Cartella dei dati nel repo che richiama il workflow
         type: string

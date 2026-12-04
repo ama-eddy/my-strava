@@ -176,6 +176,21 @@ class BuildDatiTest(unittest.TestCase):
         self.assertIsNone(B.giri(laps[:1]))  # un giro solo non dice niente di più
         self.assertIsNone(B.giri(None))
 
+    def test_parziali_se_c_e_un_giro_solo(self):
+        laps = [{"distance": 7819, "moving_time": 2700}]
+        parziali = [{"distance": 1000, "moving_time": 400}, {"distance": 1000, "moving_time": 335},
+                    {"distance": 819, "moving_time": 330}, {"distance": 0, "moving_time": 0}]
+        self.assertEqual(B.giri_o_parziali(laps, parziali),
+                         ([{"distanza_m": 1000, "tempo_s": 400, "ritmo_s_km": 400},
+                           {"distanza_m": 1000, "tempo_s": 335, "ritmo_s_km": 335},
+                           {"distanza_m": 819, "tempo_s": 330, "ritmo_s_km": 403}], "parziali"))
+        # con più giri valgono i giri; senza niente, niente
+        due = [{"distance": 1000, "moving_time": 300}, {"distance": 1000, "moving_time": 310}]
+        self.assertEqual(B.giri_o_parziali(due, parziali)[1], None)
+        self.assertEqual(B.giri_o_parziali(None, None), (None, None))
+        a = B.attivita(1, "2027-01-04", "18:00", "1/36", "Run", 2819, 1065, 1100, 10, None, None, laps, parziali)
+        self.assertEqual((len(a["giri"]), a["giri_da"]), (3, "parziali"))
+
     def test_attivita_senza_giri_non_cambia(self):
         a = B.attivita(1, "2027-01-04", "18:00", "1/36", "Run", 5000, 2000, 2050, 10, None, None)
         self.assertNotIn("giri", a)
@@ -185,13 +200,16 @@ class SyncGiriTest(unittest.TestCase):
     def test_giri_delle_corse_cambiate_e_arretrati(self):
         import strava_sync as S
         corsa = lambda id, giorno, **x: {"id": id, "sport_type": "Run", "start_date": f"2027-01-{giorno:02d}T07:00:00Z", **x}
-        db = {1: corsa(1, 1), 2: corsa(2, 2), 3: corsa(3, 3, laps=[]), 4: {**corsa(4, 4), "sport_type": "Volleyball"},
-              5: corsa(5, 5)}
+        db = {1: corsa(1, 1), 2: corsa(2, 2, laps=[]), 3: corsa(3, 3, laps=[], splits_metric=[]),
+              4: {**corsa(4, 4), "sport_type": "Volleyball"}, 5: corsa(5, 5)}
         chiesti = []
-        n = S.aggiungi_giri(db, [db[5], db[4]], "token", scarica=lambda t, id: chiesti.append(id) or [{"lap_index": 1}],
+        dettaglio = {"laps": [{"lap_index": 1}], "splits_metric": [{"split": 1}]}
+        n = S.aggiungi_giri(db, [db[5], db[4]], "token", scarica=lambda t, id: chiesti.append(id) or dettaglio,
                             arretrati=1)
-        # la corsa cambiata (5) e la più recente senza giri (2); non il volley, non quella che li ha già
+        # la corsa cambiata (5) e la più recente senza parziali (2), anche se ha i giri;
+        # non il volley, non quella che ha già giri e parziali
         self.assertEqual((n, chiesti), (2, [5, 2]))
+        self.assertEqual(db[2]["splits_metric"], [{"split": 1}])
         self.assertNotIn("laps", db[1])
 
 
@@ -210,15 +228,16 @@ class SyncCompletoTest(unittest.TestCase):
         self.assertEqual(self.S.inizio_sync(db), self.S.parse_date("2027-01-06T07:00:00Z").timestamp())
 
     def test_completo_non_riscarica_i_giri_vecchi(self):
-        db = {1: self.corsa(1, 1, laps=[{"lap_index": 1}]), 2: self.corsa(2, 2), 3: self.corsa(3, 20, laps=[])}
+        giri = {"laps": [{"lap_index": 1}], "splits_metric": [{"split": 1}]}
+        db = {1: self.corsa(1, 1, **giri), 2: self.corsa(2, 2, laps=[]), 3: self.corsa(3, 20, laps=[], splits_metric=[])}
         scaricate = [self.corsa(1, 1, kudos_count=3), self.corsa(2, 2, kudos_count=1),
                      self.corsa(3, 20, kudos_count=2), {**self.corsa(4, 3), "map": {"polyline": "x"}}]
         finestra = self.S.inizio_sync(db)
         new, updated, cambiate = self.S.unisci(db, scaricate, finestra)
-        # la 1 è vecchia e ha già i giri: si aggiorna ma non li riscarica; la 2 non li ha;
+        # la 1 è vecchia e ha già giri e parziali: si aggiorna ma non li riscarica; la 2 non ha i parziali;
         # la 3 è nelle due settimane; la 4, inserita in ritardo, è nuova e senza traccia GPS
         self.assertEqual((new, updated, [a["id"] for a in cambiate]), (1, 3, [2, 3, 4]))
-        self.assertEqual((db[1]["kudos_count"], db[1]["laps"]), (3, [{"lap_index": 1}]))
+        self.assertEqual((db[1]["kudos_count"], db[1]["laps"], db[1]["splits_metric"]), (3, giri["laps"], giri["splits_metric"]))
         self.assertNotIn("map", db[4])
 
 
