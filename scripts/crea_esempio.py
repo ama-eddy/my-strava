@@ -1,6 +1,6 @@
 """Crea i dati di esempio in sito/esempio/: un piano finto di 12 settimane per una 10 km
 e le attività fino a metà della settimana 11, con qualche seduta spostata, saltata o in più.
-Le corse hanno i giri di Strava (uno per km). I test, alcune qualità e un lungo hanno i
+Le corse hanno i giri di Strava (uno per km); il primo test ne ha uno solo, con i parziali al km. I test, alcune qualità e un lungo hanno i
 tratti km per km: i due test sui 5 km hanno riscaldamento e defaticamento, così il report
 deve trovare il tratto del test, e le qualità hanno l'esito di ogni tratto.
 
@@ -147,21 +147,26 @@ def attivita(p):
             giri = [g for m, r in pezzi for g in giri_di(m, r, caso)]
         else:
             nome, tipo, giri = s["descrizione"], sport[s["tipo"]], None
-        fatte.append((d, nome, tipo, giri))
-    fatte.append((dt.date(2027, 1, 30), "Passeggiata", "Walk", [{"distance": 5200, "moving_time": 3588}]))  # in più
+        fatte.append((d, nome, tipo, giri, s["id"] in UN_GIRO))
+    fatte.append((dt.date(2027, 1, 30), "Passeggiata", "Walk", [{"distance": 5200, "moving_time": 3588}], False))  # in più
     out = []
-    for i, (d, nome, tipo, giri) in enumerate(sorted(fatte, key=lambda x: x[0]), 1):
+    for i, (d, nome, tipo, giri, un_giro) in enumerate(sorted(fatte, key=lambda x: x[0]), 1):
         if giri:
             distanza = sum(g["distance"] for g in giri)
             tempo = sum(g["moving_time"] for g in giri)
         else:
             distanza, tempo = None, 3600 if tipo == "Volleyball" else 2700
+        laps, parziali = giri if tipo == "Run" else None, None
+        if un_giro:  # l'orologio manda un giro solo: il report usa i parziali al km di Strava
+            laps, parziali = [{"distance": distanza, "moving_time": tempo}], giri
         a = B.attivita(1000 + i, d.isoformat(), "18:30", nome, tipo, distanza, tempo,
-                       tempo + 60, 20 if distanza else None, None, None, giri if tipo == "Run" else None)
+                       tempo + 60, 20 if distanza else None, None, None, laps, parziali)
         out.append(a)
     return out
 
 
+# Corse che arrivano da Strava con un giro solo, come da alcuni orologi: valgono i parziali al km.
+UN_GIRO = {"w6s5"}
 # Ritmo dei due test sui 5 km, in secondi al km: il secondo è più veloce.
 TEST = {"w6s5": 332, "w10s5": 320}
 # Tratti fatti fuori dal ritmo previsto, per vedere gli esiti: secondi al km in più.

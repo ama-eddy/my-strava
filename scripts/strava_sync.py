@@ -6,7 +6,9 @@ STRAVA_CLIENT_ID, STRAVA_CLIENT_SECRET e STRAVA_REFRESH_TOKEN
 
 - data/strava_attivita.jsonl: una riga JSON per attività, i dati di Strava completi
   (tranne la traccia GPS). È la fonte principale. Le corse hanno anche i giri (lap) in
-  "laps": servono a trovare il tratto veloce di test e qualità.
+  "laps" e i parziali al km che Strava calcola dal GPS in "splits_metric": servono a
+  trovare il tratto del test e a misurare i tratti km per km. Alcuni orologi mandano a
+  Strava un giro solo anche con i giri automatici: allora valgono i parziali.
 - data/strava_attivita.csv: tabella leggibile ricavata dal file JSONL.
 """
 
@@ -29,13 +31,17 @@ CSV = DATA / "strava_attivita.csv"
 OVERLAP = timedelta(days=14)
 SPORT_A_PIEDI = {"Run", "TrailRun", "VirtualRun", "Walk", "Hike"}
 SPORT_CORSA = {"Run", "TrailRun", "VirtualRun"}
-# Ogni sync scarica i giri delle corse nuove o cambiate, e al massimo questo numero di corse
-# vecchie che non li hanno ancora: così lo storico si completa in poche settimane senza
-# superare i limiti dell'API di Strava (200 richieste ogni 15 minuti).
+# Ogni sync scarica giri e parziali delle corse nuove o cambiate, e al massimo questo numero
+# di corse vecchie che non li hanno ancora: così lo storico si completa in poche settimane
+# senza superare i limiti dell'API di Strava (200 richieste ogni 15 minuti).
 GIRI_ARRETRATI = 60
-# Dei giri si tengono solo questi campi.
+# Dei giri e dei parziali si tengono solo questi campi.
 CAMPI_GIRO = ("lap_index", "name", "distance", "moving_time", "elapsed_time", "average_speed",
               "max_speed", "total_elevation_gain", "average_heartrate", "max_heartrate", "split")
+CAMPI_PARZIALE = ("split", "distance", "moving_time", "elapsed_time", "average_speed",
+                  "average_heartrate", "elevation_difference")
+# I campi del dettaglio di una corsa che finiscono nel database.
+DETTAGLIO = {"laps": CAMPI_GIRO, "splits_metric": CAMPI_PARZIALE}
 
 
 def env(name):
@@ -84,23 +90,29 @@ def fetch_activities(token, after):
         page += 1
 
 
-def fetch_laps(token, activity_id):
-    laps = request_json(f"https://www.strava.com/api/v3/activities/{activity_id}/laps",
-                        headers={"Authorization": f"Bearer {token}"})
-    return [{k: lap[k] for k in CAMPI_GIRO if k in lap} for lap in laps]
+def fetch_dettaglio(token, activity_id):
+    """Giri e parziali al km di un'attività, con una sola richiesta: il suo dettaglio."""
+    d = request_json(f"https://www.strava.com/api/v3/activities/{activity_id}",
+                     headers={"Authorization": f"Bearer {token}"})
+    return {chiave: [{k: x[k] for k in campi if k in x} for x in d.get(chiave) or []]
+            for chiave, campi in DETTAGLIO.items()}
 
 
-def aggiungi_giri(db, cambiate, token, scarica=fetch_laps, arretrati=GIRI_ARRETRATI):
-    """Mette i giri ("laps") nelle corse: in tutte quelle di `cambiate` e in al massimo
-    `arretrati` corse del database che non li hanno ancora, le più recenti prima.
-    Restituisce il numero di corse completate."""
+def ha_dettaglio(a):
+    return all(chiave in a for chiave in DETTAGLIO)
+
+
+def aggiungi_giri(db, cambiate, token, scarica=fetch_dettaglio, arretrati=GIRI_ARRETRATI):
+    """Mette giri ("laps") e parziali ("splits_metric") nelle corse: in tutte quelle di
+    `cambiate` e in al massimo `arretrati` corse del database che non li hanno ancora, le
+    più recenti prima. Restituisce il numero di corse completate."""
     corse = lambda a: a.get("sport_type") in SPORT_CORSA
     da_fare = [a for a in cambiate if corse(a)]
     ids = {a["id"] for a in da_fare}
-    vecchie = sorted((a for a in db.values() if corse(a) and "laps" not in a and a["id"] not in ids),
+    vecchie = sorted((a for a in db.values() if corse(a) and not ha_dettaglio(a) and a["id"] not in ids),
                      key=lambda a: a["start_date"], reverse=True)
     for a in da_fare + vecchie[:arretrati]:
-        a["laps"] = scarica(token, a["id"])
+        a.update(scarica(token, a["id"]))
     return len(da_fare) + len(vecchie[:arretrati])
 
 
@@ -173,21 +185,22 @@ def inizio_sync(db, completo=False):
 
 def unisci(db, fetched, finestra):
     """Mette nel database le attività scaricate. Restituisce nuove, aggiornate e le attività
-    di cui riscaricare i giri: le nuove e quelle cambiate. Una cambiata che ha già i giri e
-    comincia prima di `finestra` (timestamp) li tiene, così un sync completo non li riscarica tutti."""
+    di cui riscaricare giri e parziali: le nuove e quelle cambiate. Una cambiata che li ha già
+    e comincia prima di `finestra` (timestamp) li tiene, così un sync completo non li riscarica tutti."""
     new = updated = 0
     cambiate = []
     for a in fetched:
         a.pop("map", None)  # traccia GPS: non serve e rivela da dove parti
         vecchia = db.get(a["id"])
-        if vecchia is not None and "laps" in vecchia:
-            a["laps"] = vecchia["laps"]  # i giri si riscaricano solo se l'attività è cambiata
+        for chiave in DETTAGLIO:  # giri e parziali si riscaricano solo se l'attività è cambiata
+            if vecchia is not None and chiave in vecchia:
+                a[chiave] = vecchia[chiave]
         if vecchia is None:
             new += 1
             cambiate.append(a)
         elif vecchia != a:
             updated += 1
-            if "laps" not in a or parse_date(a["start_date"]).timestamp() >= finestra:
+            if not ha_dettaglio(a) or parse_date(a["start_date"]).timestamp() >= finestra:
                 cambiate.append(a)
         db[a["id"]] = a
     return new, updated, cambiate

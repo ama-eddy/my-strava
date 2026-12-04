@@ -6,7 +6,8 @@
   (durate in secondi, distanze in metri, ritmo in secondi al km).
 - Il piano non viene letto: l'unico legame è numero_piano, preso dal titolo ("10/153" -> 10).
 - Le corse con più di un giro (lap) su Strava hanno anche "giri": distanza, tempo e ritmo di
-  ogni giro. Senza giri il campo non c'è.
+  ogni giro. Se su Strava c'è un giro solo, i "giri" sono i parziali al km che Strava calcola
+  dal GPS, e "giri_da" vale "parziali". Senza giri né parziali il campo non c'è.
 """
 
 import json
@@ -43,8 +44,17 @@ def giri(laps):
     return out if len(out) > 1 else None
 
 
+def giri_o_parziali(laps, parziali):
+    """I giri, o i parziali al km se i giri non dicono niente: (giri, "parziali" o None)."""
+    g = giri(laps)
+    if g:
+        return g, None
+    p = giri([x for x in parziali or [] if x.get("distance")])
+    return (p, "parziali") if p else (None, None)
+
+
 def attivita(id, data, ora, nome, sport, distanza_m, tempo_movimento_s, tempo_totale_s,
-             dislivello_m, fc_media, fc_max, laps=None):
+             dislivello_m, fc_media, fc_max, laps=None, parziali=None):
     a = {
         "id": id,
         "data": data,
@@ -60,9 +70,11 @@ def attivita(id, data, ora, nome, sport, distanza_m, tempo_movimento_s, tempo_to
         "fc_media": round(fc_media) if fc_media is not None else None,
         "fc_max": round(fc_max) if fc_max is not None else None,
     }
-    g = giri(laps)
+    g, da = giri_o_parziali(laps, parziali)
     if g:
         a["giri"] = g
+    if da:
+        a["giri_da"] = da
     return a
 
 
@@ -74,7 +86,7 @@ def da_strava():
                 a["id"], local[:10], local[11:16], a.get("name", ""), a.get("sport_type"),
                 a.get("distance"), a.get("moving_time"), a.get("elapsed_time"),
                 a.get("total_elevation_gain"), a.get("average_heartrate"), a.get("max_heartrate"),
-                a.get("laps"),
+                a.get("laps"), a.get("splits_metric"),
             )
 
 
