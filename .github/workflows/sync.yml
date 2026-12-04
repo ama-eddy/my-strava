@@ -15,7 +15,7 @@ on:
         # script di vN. Vedi "Versioni" in setup.md.
         description: Branch, tag o commit del codice
         type: string
-        default: v2
+        default: v3
       completo:
         description: Riscarica tutte le attività, non solo quelle delle ultime due settimane
         type: boolean
